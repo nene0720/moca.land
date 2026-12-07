@@ -1,21 +1,6 @@
 (() => {
   const $ = (s) => document.querySelector(s);
 
-  // 카드는 처음에 모두 접힌 상태. 펼친 카드 목록만 브라우저에 저장해서 새로고침해도 유지
-  // (저장소를 못 쓰는 환경이면 그냥 메모리로만 동작)
-  const OPENED_KEY = 'seiyu.opened';
-  const loadOpened = () => {
-    try {
-      const ids = JSON.parse(localStorage.getItem(OPENED_KEY) || '[]');
-      return new Set(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []);
-    } catch { return new Set(); }
-  };
-  const saveOpened = () => {
-    try { localStorage.setItem(OPENED_KEY, JSON.stringify([...state.opened])); } catch { /* 무시 */ }
-  };
-
-  const state = { band: 'all', q: '', opened: loadOpened() };
-
   // 작은 DOM 헬퍼 (textContent 사용)
   function h(tag, attrs = {}, ...kids) {
     const el = document.createElement(tag);
@@ -33,12 +18,30 @@
     return el;
   }
 
-  const cvar = (a) => `--c:${BANDS[a.band] || '#888'}`;
+  // 카드는 처음에 모두 접힌 상태. 펼친 카드 목록만 브라우저에 저장해서 새로고침해도 유지
+  // (저장소를 못 쓰는 환경이면 그냥 메모리로만 동작)
+  const OPENED_KEY = 'seiyu.opened';
+  const loadOpened = () => {
+    try {
+      const ids = JSON.parse(localStorage.getItem(OPENED_KEY) || '[]');
+      return new Set(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []);
+    } catch { return new Set(); }
+  };
+  const saveOpened = () => {
+    try { localStorage.setItem(OPENED_KEY, JSON.stringify([...state.opened])); } catch { /* 무시 */ }
+  };
 
-  // 전체 사인을 평평한 목록으로
-  const allSigns = ACTORS.flatMap((actor) =>
-    actor.signs.map((sign) => ({ actor, sign, event: EVENTS[sign.event], eventId: sign.event }))
-  );
+  const state = { band: 'all', q: '', opened: loadOpened() };
+
+  // 명단(roster.js) 순서대로, 사인이 있는 캐릭터만
+  const actors = CHARACTERS.filter((c) => SIGNS[c.id] && SIGNS[c.id].length);
+  const allSigns = actors.flatMap((actor) =>
+    SIGNS[actor.id].filter((sign) => EVENTS[sign.event])
+      .map((sign) => ({ actor, sign, event: EVENTS[sign.event] })));
+
+  // data.js 에 명단에 없는 id 가 있으면 알려줌 (오타 확인용)
+  const unknown = Object.keys(SIGNS).filter((id) => !CHARACTERS.some((c) => c.id === id));
+  if (unknown.length) console.warn('roster.js 에 없는 캐릭터 id 라서 표시하지 않아요:', unknown.join(', '));
 
   function matches({ actor, event, sign }) {
     if (state.band !== 'all' && actor.band !== state.band) return false;
@@ -50,8 +53,9 @@
 
   const tagEls = (tags = []) => tags.map((t) => h('span', { class: 'tag' }, t));
 
-  // 사인 사진 (image: 경로 한 개 또는 경로 배열). 사진이 없는 사인에는 아무것도 만들지 않음
-  // imagePos: 정사각형 틀에서 보여줄 기준 위치 (CSS object-position, 예: '50% 100%'). 배열이면 사진 순서대로 적용
+  // 사인 사진. 사진이 없는 사인에는 아무것도 만들지 않음
+  //  - image   : 파일 경로 한 개 또는 배열
+  //  - imagePos: 정사각형 틀에서 보여줄 기준 위치 (CSS object-position, 예: '50% 100%'). 배열이면 사진 순서대로 적용
   const photoEls = (sign, label) =>
     [].concat(sign.image || []).map((src, i, all) => {
       const cap = all.length > 1 ? `${label} (${i + 1}/${all.length})` : label;
@@ -66,7 +70,7 @@
     list.forEach((s) => { if (!byActor.has(s.actor)) byActor.set(s.actor, []); byActor.get(s.actor).push(s); });
     return h('div', { class: 'grid' }, [...byActor].map(([actor, items]) =>
       h('details', {
-        class: 'card', style: cvar(actor), open: state.opened.has(actor.id),
+        class: 'card', style: `--c:${BANDS[actor.band]}`, open: state.opened.has(actor.id),
         ontoggle: (e) => {
           if (e.target.open) state.opened.add(actor.id); else state.opened.delete(actor.id);
           saveOpened();
@@ -76,7 +80,7 @@
         h('summary', {},
           h('span', { class: 'count' }, `${items.length}개`),
           h('h3', {}, actor.character),
-          h('p', { class: 'sub' }, 'CV. ', h('b', {}, actor.cv)),
+          actor.cv && h('p', { class: 'sub' }, 'CV. ', h('b', {}, actor.cv)),
           h('span', { class: 'band' }, actor.band)),
         h('ul', { class: 'signs' }, items.map(({ sign, event }) =>
           h('li', { class: 'sign' },
@@ -110,14 +114,13 @@
   });
 
   function renderChips() {
-    const bands = [...new Set(ACTORS.map((a) => a.band))];
-    const wrap = $('#bandChips');
+    const bands = [...new Set(actors.map((a) => a.band))];
     const chip = (value, label, c) =>
       h('button', {
         class: 'chip', type: 'button', style: c ? `--c:${c}` : '', 'aria-pressed': String(state.band === value),
         onclick: () => { state.band = value; renderChips(); render(); },
       }, c && h('i'), label);
-    wrap.replaceChildren(chip('all', '전체'), ...bands.map((b) => chip(b, b, BANDS[b])));
+    $('#bandChips').replaceChildren(chip('all', '전체'), ...bands.map((b) => chip(b, b, BANDS[b])));
   }
 
   /* ───── 사진 확대 보기 ───── */
